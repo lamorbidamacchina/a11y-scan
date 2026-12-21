@@ -2,8 +2,6 @@
 
 An automated accessibility scan of any website, local or online, against WCAG 2.1 or 2.2 at levels A and AA. It uses [axe-core](https://github.com/dequelabs/axe-core), the free engine behind Accessible Web RAMP and most other checkers. The `wcag22aa` standard uses the same rules as RAMP's "WCAG 2.2 AA" ruleset. The report groups issues by rule, as RAMP does.
 
-![The HTML report of the example project: a summary of issues per page, the issues across the site, and an issue card with its affected elements and what to fix.](docs/report.png)
-
 Everything runs on this machine, in a headless Chromium. Nothing is installed on the site, and the results are not sent anywhere.
 
 Automated tools find only part of the WCAG issues. Keyboard, screen reader and zoom checks, and most of the criteria new in 2.2, still need testing by hand.
@@ -260,3 +258,9 @@ The command points to this folder, so changes to the code apply at once. Project
 ## License
 
 MIT, see [LICENSE](LICENSE). axe-core, the rules engine, is under the Mozilla Public License 2.0.
+
+## Example report
+
+The HTML report of `projects/example`:
+
+![The HTML report of the example project: a summary of issues per page, the issues across the site, and an issue card with its affected elements and what to fix.](docs/report.png)
