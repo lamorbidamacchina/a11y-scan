@@ -38,7 +38,9 @@ test("config: pages resolved against baseUrl, defaults applied", () => {
     );
     assert.deepEqual(c.pages, ["http://localhost:8080/", "http://localhost:8080/sub/contact", "https://other.test/x"]);
     assert.equal(c.standard.id, "wcag22aa");
-    assert.deepEqual(c.viewport, { width: 1366, height: 900 });
+    assert.deepEqual(c.viewports, [{ name: "desktop", width: 1366, height: 900 }]);
+    assert.equal(c.concurrency, 3);
+    assert.equal(c.retries, 1);
     assert.equal(c.outDir, path.join("/p/acme", "reports"));
 });
 

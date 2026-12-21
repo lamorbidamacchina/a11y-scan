@@ -64,8 +64,13 @@ The reports go to `projects/acme-website/reports/<date>_<hhmmss>/`: one HTML fil
 | `exclude` | Leave out the sitemap pages matching one of these paths, such as `["/blog/*/*/**"]` | none |
 | `maxPages` | Scan at most this many pages: the config's pages first, then the sitemap's in its order | no limit |
 | `standard` | `wcag22aa` or `wcag21aa` | `wcag22aa` |
-| `viewport` | `{ "width": 1366, "height": 900 }`, in pixels | 1366 × 900 |
-| `timeout` | How long to wait for each page, in milliseconds | 60000 |
+| `viewports` | The screen sizes to scan at: `"desktop"`, `"mobile"`, or `{ "name", "width", "height", "mobile" }`. See [Screen sizes](#screen-sizes) | `["desktop"]` |
+| `actions` | Steps on each page before the scan, such as closing a cookie banner. See [Cookie banners and other steps](#cookie-banners-and-other-steps) | none |
+| `cookies` | Cookies set on the site before the first page opens: `[{ "name", "value" }]` | none |
+| `userAgent` | The browser's user agent, for sites that turn away headless browsers | Chromium's own |
+| `timeout` | How long to wait for each page to load, in milliseconds | 60000 |
+| `concurrency` | How many pages are scanned at a time, 1 to 16 | 3 |
+| `retries` | How many more times to try a page that failed for a passing reason, 0 to 5 | 1 |
 | `hint` | What to print when the site does not answer, such as how to start it | "is the site running?" |
 | `outDir` | Where the reports go, from the config's folder | `reports` |
 | `auth` | `{ "type": "basic" }` for a site behind HTTP Basic Auth, optionally with `"username"`. Never the password: see [Sites behind a password](#sites-behind-a-password) | none |
@@ -121,6 +126,49 @@ Or in a config, with `root` in place of `baseUrl` (the folder is relative to the
 
 A folder's `index.html` is served for the folder's address, and `/about` serves `about.html` when there is no `about` folder. If the folder holds a sitemap of the live site, `"sitemap": "auto"` scans the same paths in the folder.
 
+## Screen sizes
+
+Pages are scanned at desktop size (1366 × 900) unless the config says otherwise. Some issues show at one size only, such as a menu button that has no name on phones, so a scan can cover both:
+
+```json
+"viewports": ["desktop", "mobile"]
+```
+
+`mobile` is a phone in portrait: 390 × 844, with touch. Other sizes are objects: `{ "name": "tablet", "width": 768, "height": 1024, "mobile": true }`. On the command line, `--viewports desktop,mobile` sets them for one run. Configs written before `viewports` existed may have `"viewport": { "width", "height" }`: it still works, as a single desktop size.
+
+With more than one size, each page is scanned once per size, and the reports add a Screen column. In "Issues across the site" a page counts once, whatever the sizes it fails at.
+
+## Cookie banners and other steps
+
+A cookie banner covers part of every page, and axe-core checks it on every page too. To scan the pages without it, either set the cookie that records the visitor's choice, so the banner never shows:
+
+```json
+"cookies": [{ "name": "cookie_consent", "value": "accepted" }]
+```
+
+or close it on each page with `actions`, steps run after the page loads and before the scan:
+
+```json
+"actions": [{ "click": "#accept-cookies" }]
+```
+
+| Step | What it does |
+|---|---|
+| `{ "click": "selector" }` | Clicks the first element that matches, if there is one |
+| `{ "remove": "selector" }` | Takes every matching element out of the page |
+| `{ "waitFor": "selector" }` | Waits until an element matches; the page fails after `timeout` |
+| `{ "wait": 500 }` | Waits this many milliseconds, such as for an animation to end |
+
+The banner itself must be accessible too: scan at least one page with it, in a separate run or project. Removing elements changes the page being tested, so keep `remove` for what is tested elsewhere.
+
+Cookies are set only on the site's own hosts. A session cookie copied from a browser would work for a site with a login form, but it is a secret: keep that config out of any shared repository.
+
+## Speed and reliability
+
+- **Several pages at a time.** Three pages are scanned at a time; `concurrency` (or `--concurrency`) changes it. Keep it low on a small or shared server. The console shows each page as it ends, as `[4/20]`; the reports keep the pages in order.
+- **Waiting for the page.** The scan starts once the page has loaded and its network has gone quiet. Pages that never go quiet, because of analytics or live updates, are scanned after 10 seconds anyway. For content that comes later, add a `waitFor` or `wait` step.
+- **Trying again.** A page that fails for a passing reason is tried once more, after a pause: a timeout, a dropped connection, a server error (5xx), "too many requests" (429), or a page that navigated away during the scan. `retries` sets how many more tries. A page that is missing (404), refused, or behind a wrong login is not tried again.
+
 ## Sites behind a password
 
 Staging sites are often protected by HTTP Basic Auth (the browser's own user name and password dialog). To scan one, add `"auth": { "type": "basic" }` to its config, or give the user name on the command line:
@@ -149,6 +197,8 @@ The reports then go to `./a11y-reports/`. On the command line:
 - URLs or paths given replace the project's pages and sitemap for this run: `a11y-scan -p acme-website /contact/`. A `--sitemap` given with them still applies.
 - `--sitemap <url>` also scans every page in a sitemap; `--sitemap auto` finds it.
 - `--max-pages <n>` scans at most this many pages.
+- `--viewports desktop,mobile` sets the screen sizes.
+- `--concurrency <n>` sets how many pages are scanned at a time.
 - `--root <folder>` scans a local folder of HTML files.
 - `--standard wcag21aa` picks the standard for this run.
 - `-o <folder>` puts the reports in another folder.
@@ -177,7 +227,7 @@ Reports hold client data: `.gitignore` keeps every `reports/` folder out of git,
 npm test
 ```
 
-The code is in `src/`: `config.mjs` (the config and the command-line options), `discover.mjs` (which pages), `serve.mjs` (local folders), `auth.mjs` (Basic Auth), `scan.mjs` (Chromium and axe-core), `aggregate.mjs` (counts), and `reporters/` (HTML and Excel). The command is `bin/a11y-scan.mjs`.
+The code is in `src/`: `config.mjs` (the config and the command-line options), `discover.mjs` (which pages), `serve.mjs` (local folders), `auth.mjs` (Basic Auth), `scan.mjs` (Chromium and axe-core), `browsing.mjs` (screen sizes, steps and cookies), `aggregate.mjs` (counts), and `reporters/` (HTML and Excel). The command is `bin/a11y-scan.mjs`.
 
 ## License
 

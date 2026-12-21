@@ -5,16 +5,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStandard } from "./standards.mjs";
 import { authSettings } from "./auth.mjs";
+import { resolveViewports, resolveActions, resolveCookies } from "./browsing.mjs";
 
 export const TOOL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const CONFIG_FILE = "a11y.config.json";
 export const projectsDir = (env = process.env) =>
     env.A11Y_PROJECTS_DIR ? path.resolve(env.A11Y_PROJECTS_DIR) : path.join(TOOL_ROOT, "projects");
 
-const DEFAULTS = { viewport: { width: 1366, height: 900 }, timeout: 60000 };
+const DEFAULTS = { timeout: 60000, concurrency: 3, retries: 1 };
 const KEYS = [
     "client", "project", "baseUrl", "root", "pages", "sitemap", "include", "exclude", "maxPages",
-    "standard", "viewport", "timeout", "hint", "outDir", "auth",
+    "standard", "viewports", "viewport", "actions", "cookies", "userAgent",
+    "timeout", "concurrency", "retries", "hint", "outDir", "auth",
 ];
 
 // Where the config for --project / --config is. --project takes a project name
@@ -75,7 +77,7 @@ export function rootFolder(file = {}, cli = {}, { configDir = null, cwd = proces
 
 // Merges a project config with the command-line options into what the scan needs.
 //   file: the parsed a11y.config.json ({} for none)
-//   cli:  { urls, sitemap, standard, out, authUser, maxPages, root }
+//   cli:  { urls, sitemap, standard, out, authUser, maxPages, root, concurrency, viewports }
 //   env:  where A11Y_AUTH_USER and A11Y_AUTH_PASSWORD are read
 //   configDir: the folder of the config file, against which outDir and root are resolved
 //   localBaseUrl: the address the local folder (root) is served at
@@ -129,10 +131,15 @@ export function resolveConfig(
     const maxPages = cli.maxPages ?? file.maxPages ?? null;
     if (maxPages != null && !positiveInt(maxPages)) throw new Error("maxPages must be a whole number above 0");
 
-    const viewport = { ...DEFAULTS.viewport, ...file.viewport };
-    if (!positiveInt(viewport.width) || !positiveInt(viewport.height)) throw new Error("viewport needs a whole width and height, in pixels");
+    const viewports = resolveViewports(file, cli.viewports);
+    const actions = resolveActions(file.actions);
     const timeout = file.timeout ?? DEFAULTS.timeout;
     if (!positiveInt(timeout)) throw new Error("timeout must be a whole number of milliseconds");
+    const concurrency = cli.concurrency ?? file.concurrency ?? DEFAULTS.concurrency;
+    if (!positiveInt(concurrency) || concurrency > 16) throw new Error("concurrency must be a whole number from 1 to 16");
+    const retries = file.retries ?? DEFAULTS.retries;
+    if (!Number.isInteger(retries) || retries < 0 || retries > 5) throw new Error("retries must be a whole number from 0 to 5");
+    if (file.userAgent != null && (typeof file.userAgent !== "string" || !file.userAgent.trim())) throw new Error("userAgent must be text");
 
     const outDir = cli.out
         ? path.resolve(cwd, cli.out)
@@ -158,8 +165,13 @@ export function resolveConfig(
         exclude,
         maxPages,
         standard: getStandard(cli.standard ?? file.standard),
-        viewport,
+        viewports,
+        actions,
+        cookies: resolveCookies(file.cookies, origins),
+        userAgent: file.userAgent ?? null,
         timeout,
+        concurrency,
+        retries,
         hint: file.hint ?? "",
         outDir,
         auth: authSettings({ cliUser: cli.authUser, configAuth: file.auth, env }),

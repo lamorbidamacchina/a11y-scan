@@ -35,7 +35,9 @@ function ruleCard(rule, idPrefix) {
 
 // meta: { client, project, standard, axeVersion, date }
 export function renderHtml(pages, meta) {
-    const { client, project, standard, axeVersion, date } = meta;
+    const { client, project, standard, axeVersion, date, viewports = [] } = meta;
+    const several = viewports.length > 1;
+    const sizes = viewports.map((v) => `${v.name} (${v.width}×${v.height})`).join(", ");
     const siteList = siteRules(pages);
     const heading = project ? `${project}: accessibility report` : "Accessibility report";
 
@@ -62,7 +64,7 @@ export function renderHtml(pages, meta) {
     const summaryRows = pages
         .map((p, i) => {
             const titleCell = `<th scope="row"><a href="#page-${i + 1}">${esc(pageTitle(p))}</a></th>`;
-            const urlCell = `<td class="url">${esc(pagePath(p))}</td>`;
+            const urlCell = `<td class="url">${esc(pagePath(p))}</td>` + (several ? `<td>${esc(p.viewport)}</td>` : "");
             if (p.error) return `<tr>${titleCell}${urlCell}<td colspan="6">${esc(p.error)}</td></tr>`;
             const c = impactCounts(p.violations);
             return `<tr>${titleCell}${urlCell}${IMPACTS.map((imp) => `<td>${c[imp]}</td>`).join("")}<td>${elementCount(p.violations)}</td><td>${p.incomplete.length}</td></tr>`;
@@ -91,7 +93,10 @@ export function renderHtml(pages, meta) {
   a { color: #1d4ed8; }
   .lead, .counts, .note, .meta, .client { color: #444; }
   .client { margin: 0; font-weight: 600; }
-  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .95rem; }
+  /* Wide tables scroll on their own, so the page never scrolls sideways (WCAG 1.4.10). */
+  .table-wrap { overflow-x: auto; margin: 1rem 0; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  caption { text-align: left; margin-bottom: .5rem; }
   th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid #d4d4d4; vertical-align: top; }
   thead th { border-bottom: 2px solid #1a1a1a; }
   tbody th, td.url { font-weight: 500; overflow-wrap: break-word; }
@@ -120,22 +125,26 @@ export function renderHtml(pages, meta) {
 <header>
   ${client ? `<p class="client">${esc(client)}</p>` : ""}
   <h1>${esc(heading)}, ${esc(standard.label)}</h1>
-  <p class="lead">Automated scan, ${date}. ${plural(pages.length, "page")}, axe-core ${esc(axeVersion)},
+  <p class="lead">Automated scan, ${date}. ${plural(new Set(pages.map((p) => p.url)).size, "page")}${sizes ? `, ${several ? "screen sizes" : "screen size"} ${esc(sizes)}` : ""}, axe-core ${esc(axeVersion)},
     rules for ${esc(standard.scope)}. Automated rules find part of the WCAG issues only;
     the rest needs testing by hand (keyboard, screen reader, zoom).</p>
 </header>
 <main>
   <h2 id="summary">Summary by page</h2>
+  <div class="table-wrap" role="region" aria-label="Summary by page" tabindex="0">
   <table>
     <caption class="note">Issues per page by severity (one issue = one rule failing, on one or more elements)</caption>
-    <thead><tr><th scope="col">Page title</th><th scope="col">Path</th>${IMPACTS.map((i) => `<th scope="col">${i[0].toUpperCase() + i.slice(1)}</th>`).join("")}<th scope="col">Elements</th><th scope="col">Needs review</th></tr></thead>
+    <thead><tr><th scope="col">Page title</th><th scope="col">Path</th>${several ? '<th scope="col">Screen</th>' : ""}${IMPACTS.map((i) => `<th scope="col">${i[0].toUpperCase() + i.slice(1)}</th>`).join("")}<th scope="col">Elements</th><th scope="col">Needs review</th></tr></thead>
     <tbody>${summaryRows}</tbody>
   </table>
+  </div>
   ${siteList.length ? `<h2 id="site">Issues across the site</h2>
+  <div class="table-wrap" role="region" aria-label="Issues across the site" tabindex="0">
   <table>
     <thead><tr><th scope="col">Issue</th><th scope="col">Severity</th><th scope="col">Success criteria</th><th scope="col">Pages</th><th scope="col">Elements</th></tr></thead>
     <tbody>${siteRows}</tbody>
-  </table>` : ""}
+  </table>
+  </div>` : ""}
   ${pageSections}
 </main>
 </body>

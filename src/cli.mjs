@@ -28,6 +28,8 @@ Options:
       --sitemap <url|auto>      also scan every page in this sitemap (indexes are followed);
                                 auto looks for it in robots.txt and the usual places
       --max-pages <n>           scan at most this many pages
+      --viewports <list>        screen sizes, such as desktop,mobile (default: the config's, else desktop)
+      --concurrency <n>         pages scanned at a time, 1 to 16 (default: the config's, else 3)
       --root <folder>           scan a local folder of HTML files, served on 127.0.0.1
       --standard <id>           ${Object.keys(STANDARDS).join(" | ")} (default: the config's, else wcag22aa)
   -o, --out <folder>            where reports go (default: the project's reports/ folder)
@@ -82,6 +84,8 @@ export async function main(argv, log = console) {
             config: { type: "string", short: "c" },
             sitemap: { type: "string" },
             "max-pages": { type: "string" },
+            viewports: { type: "string" },
+            concurrency: { type: "string" },
             root: { type: "string" },
             standard: { type: "string" },
             out: { type: "string", short: "o" },
@@ -103,14 +107,16 @@ export async function main(argv, log = console) {
     let file = configPath(values);
     if (!file && (await exists(CONFIG_FILE))) file = path.resolve(CONFIG_FILE);
     const fileConfig = file ? await loadConfigFile(file) : {};
-    let maxPages;
-    if (values["max-pages"] != null) {
-        maxPages = Number(values["max-pages"]);
-        if (!Number.isInteger(maxPages) || maxPages < 1) throw new Error("--max-pages must be a whole number above 0");
-    }
+    const whole = (name) => {
+        if (values[name] == null) return undefined;
+        const n = Number(values[name]);
+        if (!Number.isInteger(n) || n < 1) throw new Error(`--${name} must be a whole number above 0`);
+        return n;
+    };
     const cli = {
         urls: positionals, sitemap: values.sitemap, standard: values.standard, out: values.out,
-        authUser: values["auth-user"], maxPages, root: values.root,
+        authUser: values["auth-user"], maxPages: whole("max-pages"), root: values.root,
+        viewports: values.viewports, concurrency: whole("concurrency"),
     };
     const configDir = file ? path.dirname(file) : null;
     const root = rootFolder(fileConfig, cli, { configDir });
@@ -143,14 +149,18 @@ async function scan(config, file, log) {
     const { urls, notes } = await targetUrls(config, authFetch(config.auth, config.origins));
     for (const note of notes) log.log(note);
     if (!urls.length) throw new Error("No pages to scan");
-    log.log(`Scanning ${urls.length} page(s) against ${config.standard.label} with axe-core ${axeVersion}\n`);
+    const sizes = config.viewports.length > 1 ? ` at ${config.viewports.length} screen sizes (${config.viewports.map((v) => v.name).join(", ")})` : "";
+    log.log(
+        `Scanning ${urls.length} page(s)${sizes} against ${config.standard.label} with axe-core ${axeVersion}, ` +
+            `${config.concurrency} at a time\n`
+    );
 
     const pages = await scanPages(urls, config, log);
 
     const { date, stamp } = stamps();
     const dir = path.join(config.outDir, stamp);
     const base = path.join(dir, `${slugify(config.project)}-accessibility-${date}`);
-    const meta = { client: config.client, project: config.project, standard: config.standard, axeVersion, date };
+    const meta = { client: config.client, project: config.project, standard: config.standard, viewports: config.viewports, axeVersion, date };
     await mkdir(dir, { recursive: true });
     await writeFile(`${base}.html`, renderHtml(pages, meta));
     await buildWorkbook(pages, meta).xlsx.writeFile(`${base}.xlsx`);

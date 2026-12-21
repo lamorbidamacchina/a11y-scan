@@ -12,6 +12,8 @@ const header = (ws) => {
 };
 
 export function buildWorkbook(pages, { client, project } = {}) {
+    // A Screen column only when the scan ran at several screen sizes.
+    const screen = pages.some((p) => p.viewport) ? [{ header: "Screen", key: "screen", width: 11 }] : [];
     const wb = new ExcelJS.Workbook();
     wb.title = [project, "Accessibility report"].filter(Boolean).join(": ");
     if (client) wb.company = client;
@@ -20,6 +22,7 @@ export function buildWorkbook(pages, { client, project } = {}) {
     issues.columns = [
         { header: "Page title", key: "title", width: 40 },
         { header: "Path", key: "url", width: 35 },
+        ...screen,
         { header: "Type", key: "type", width: 13 },
         { header: "Issue", key: "issue", width: 55 },
         { header: "Severity", key: "impact", width: 11 },
@@ -33,6 +36,7 @@ export function buildWorkbook(pages, { client, project } = {}) {
     elements.columns = [
         { header: "Page title", key: "title", width: 40 },
         { header: "Path", key: "url", width: 35 },
+        ...screen,
         { header: "Type", key: "type", width: 13 },
         { header: "Issue", key: "issue", width: 45 },
         { header: "Severity", key: "impact", width: 11 },
@@ -44,13 +48,13 @@ export function buildWorkbook(pages, { client, project } = {}) {
         for (const [type, list] of [["Issue", p.violations], ["Needs review", p.incomplete]]) {
             for (const v of list) {
                 issues.addRow({
-                    title: { text: pageTitle(p), hyperlink: p.url }, url: pagePath(p), type, issue: v.help, impact: v.impact,
+                    title: { text: pageTitle(p), hyperlink: p.url }, url: pagePath(p), screen: p.viewport, type, issue: v.help, impact: v.impact,
                     std: ruleLevel(v.tags), sc: criteria(v.tags).join(", "), count: v.nodes.length, rule: v.id,
                     help: { text: v.helpUrl, hyperlink: v.helpUrl },
                 });
                 for (const n of v.nodes) {
                     elements.addRow({
-                        title: { text: pageTitle(p), hyperlink: p.url }, url: pagePath(p), type, issue: v.help, impact: v.impact,
+                        title: { text: pageTitle(p), hyperlink: p.url }, url: pagePath(p), screen: p.viewport, type, issue: v.help, impact: v.impact,
                         sel: n.target.join(" "), html: n.html, why: n.failureSummary,
                     });
                 }
