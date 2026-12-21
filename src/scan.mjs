@@ -38,6 +38,8 @@ export async function scanPages(urls, { standard, viewport, timeout, hint, auth,
                 const res = await page.goto(url, { waitUntil: "networkidle2", timeout });
                 if (res?.status() === 401) throw new Error(loginError(auth));
                 if (!res || !res.ok()) throw new Error(`HTTP ${res ? res.status() : "no response"}`);
+                const type = res.headers()["content-type"] ?? "";
+                if (type && !/html/i.test(type)) throw new Error(`Not a web page (${type.split(";")[0]})`);
                 await page.addScriptTag({ path: axePath });
                 const r = await page.evaluate(
                     (tags) => window.axe.run(document, { runOnly: { type: "tag", values: tags } }),

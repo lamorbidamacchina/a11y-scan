@@ -3,9 +3,10 @@
 import { mkdir, writeFile, access } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { CONFIG_FILE, configPath, loadConfigFile, resolveConfig, projectsDir, slugify, newProjectConfig } from "./config.mjs";
+import { CONFIG_FILE, configPath, loadConfigFile, resolveConfig, rootFolder, projectsDir, slugify, newProjectConfig } from "./config.mjs";
 import { STANDARDS } from "./standards.mjs";
 import { targetUrls } from "./discover.mjs";
+import { serveFolder } from "./serve.mjs";
 import { authFetch, prompt, checkUsername, ENV_USER, ENV_PASSWORD } from "./auth.mjs";
 import { scanPages, axeVersion } from "./scan.mjs";
 import { renderHtml } from "./reporters/html.mjs";
@@ -15,6 +16,7 @@ export const USAGE = `Automated accessibility scan with axe-core. Writes an HTML
 
 Usage:
   a11y-scan [options] [url-or-path...]
+  a11y-scan --root <folder> [options] [path...]
   a11y-scan init <name> --base-url <url> [--client <name>] [--title <project name>]
 
 Which project (the first that applies):
@@ -23,7 +25,10 @@ Which project (the first that applies):
   (neither)                     ./${CONFIG_FILE} if there is one, else only the URLs given
 
 Options:
-      --sitemap <url>           scan every page in this sitemap (indexes are followed)
+      --sitemap <url|auto>      also scan every page in this sitemap (indexes are followed);
+                                auto looks for it in robots.txt and the usual places
+      --max-pages <n>           scan at most this many pages
+      --root <folder>           scan a local folder of HTML files, served on 127.0.0.1
       --standard <id>           ${Object.keys(STANDARDS).join(" | ")} (default: the config's, else wcag22aa)
   -o, --out <folder>            where reports go (default: the project's reports/ folder)
   -u, --auth-user <name>        log in with HTTP Basic Auth as this user (staging sites). The
@@ -32,8 +37,10 @@ Options:
                                 with "auth" in the config and no user given, both are asked for
   -h, --help                    show this help
 
-URLs and paths given on the command line replace the config's pages; paths are
-resolved against the config's baseUrl. Projects live in ${projectsDir()}
+The config's pages are always scanned, plus the sitemap's pages when there is a
+sitemap. There is no crawler: without a sitemap, only the listed pages are scanned.
+URLs and paths given on the command line replace both (--sitemap still applies);
+paths are resolved against the config's baseUrl, or the served folder. Projects live in ${projectsDir()}
 (set A11Y_PROJECTS_DIR to use another folder).
 `;
 
@@ -74,6 +81,8 @@ export async function main(argv, log = console) {
             project: { type: "string", short: "p" },
             config: { type: "string", short: "c" },
             sitemap: { type: "string" },
+            "max-pages": { type: "string" },
+            root: { type: "string" },
             standard: { type: "string" },
             out: { type: "string", short: "o" },
             "auth-user": { type: "string", short: "u" },
@@ -94,12 +103,27 @@ export async function main(argv, log = console) {
     let file = configPath(values);
     if (!file && (await exists(CONFIG_FILE))) file = path.resolve(CONFIG_FILE);
     const fileConfig = file ? await loadConfigFile(file) : {};
-    const config = resolveConfig(
-        fileConfig,
-        { urls: positionals, sitemap: values.sitemap, standard: values.standard, out: values.out, authUser: values["auth-user"] },
-        { configDir: file ? path.dirname(file) : null }
-    );
+    let maxPages;
+    if (values["max-pages"] != null) {
+        maxPages = Number(values["max-pages"]);
+        if (!Number.isInteger(maxPages) || maxPages < 1) throw new Error("--max-pages must be a whole number above 0");
+    }
+    const cli = {
+        urls: positionals, sitemap: values.sitemap, standard: values.standard, out: values.out,
+        authUser: values["auth-user"], maxPages, root: values.root,
+    };
+    const configDir = file ? path.dirname(file) : null;
+    const root = rootFolder(fileConfig, cli, { configDir });
+    const server = root ? await serveFolder(root) : null;
+    try {
+        const config = resolveConfig(fileConfig, cli, { configDir, localBaseUrl: server?.url });
+        return await scan(config, file, log);
+    } finally {
+        await server?.close();
+    }
+}
 
+async function scan(config, file, log) {
     if (config.auth) {
         const where = [...config.origins].join(", ");
         if (config.auth.username == null) {
@@ -110,14 +134,16 @@ export async function main(argv, log = console) {
         }
     }
 
-    const urls = await targetUrls(config, authFetch(config.auth, config.origins));
-    if (!urls.length) throw new Error(`No pages found in ${config.sitemap}`);
     log.log(
         `${config.client ? `${config.client} · ` : ""}${config.project}` +
             (file ? ` (${shown(file)})` : "") +
-            (config.auth ? `\nLogging in as ${config.auth.username} (Basic Auth)` : "") +
-            `\nScanning ${urls.length} page(s) against ${config.standard.label} with axe-core ${axeVersion}\n`
+            (config.root ? `\nServing ${shown(config.root)} at ${config.baseUrl}` : "") +
+            (config.auth ? `\nLogging in as ${config.auth.username} (Basic Auth)` : "")
     );
+    const { urls, notes } = await targetUrls(config, authFetch(config.auth, config.origins));
+    for (const note of notes) log.log(note);
+    if (!urls.length) throw new Error("No pages to scan");
+    log.log(`Scanning ${urls.length} page(s) against ${config.standard.label} with axe-core ${axeVersion}\n`);
 
     const pages = await scanPages(urls, config, log);
 

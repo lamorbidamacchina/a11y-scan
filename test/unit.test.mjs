@@ -25,7 +25,7 @@ test("sitemap parsing and index following", async () => {
     const b = `<urlset><url><loc>https://x.test/about/</loc></url></urlset>`;
     assert.deepEqual(parseSitemap(a), { isIndex: false, locs: ["https://x.test/?p=1&q=2"] });
     const docs = { "https://x.test/sitemap.xml": index, "https://x.test/a.xml": a, "https://x.test/b.xml": b };
-    const fakeFetch = async (u) => ({ ok: u in docs, status: u in docs ? 200 : 404, text: async () => docs[u] });
+    const fakeFetch = async (u) => ({ ok: u in docs, status: u in docs ? 200 : 404, arrayBuffer: async () => Buffer.from(docs[u] ?? "") });
     assert.deepEqual(await urlsFromSitemap("https://x.test/sitemap.xml", fakeFetch), ["https://x.test/?p=1&q=2", "https://x.test/about/"]);
     await assert.rejects(urlsFromSitemap("https://x.test/missing.xml", fakeFetch), /HTTP 404/);
 });
@@ -50,7 +50,7 @@ test("config: the command line wins", () => {
     assert.equal(c.outDir, "/cwd/elsewhere");
     const s = resolveConfig(file, { sitemap: "/wp-sitemap.xml" }, { configDir: "/p" });
     assert.equal(s.sitemap, "https://acme.test/wp-sitemap.xml");
-    assert.deepEqual(s.pages, []);
+    assert.deepEqual(s.pages, ["https://acme.test/a"]);
     assert.equal(s.outDir, "/p/out");
 });
 
@@ -65,7 +65,10 @@ test("config: clear errors", () => {
     assert.throws(() => resolveConfig({}, {}), /Nothing to scan/);
     assert.throws(() => resolveConfig({}, { urls: ["/about"] }), /set baseUrl/);
     assert.throws(() => resolveConfig({ baseUrl: "https://a.test", page: ["/"] }), /Unknown config key\(s\): page/);
-    assert.throws(() => resolveConfig({ baseUrl: "https://a.test", pages: ["/"], sitemap: "/s.xml" }), /not both/);
+    assert.throws(() => resolveConfig({ baseUrl: "https://a.test", root: "./dist" }), /not both/);
+    assert.throws(() => resolveConfig({ pages: ["https://a.test/"], sitemap: "auto" }), /needs baseUrl/);
+    assert.throws(() => resolveConfig({ baseUrl: "https://a.test", include: ["blog/**"] }), /starting with "\/"/);
+    assert.throws(() => resolveConfig({ baseUrl: "https://a.test", maxPages: 0 }), /maxPages/);
     assert.throws(() => resolveConfig({ baseUrl: "ftp://a.test" }), /http/);
     assert.throws(() => resolveConfig({ baseUrl: "https://a.test", viewport: { width: 0 } }), /viewport/);
     assert.throws(() => resolveConfig({ baseUrl: "https://a.test", standard: "aaa" }), /Unknown standard/);

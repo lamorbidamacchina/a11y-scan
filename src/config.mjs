@@ -12,7 +12,10 @@ export const projectsDir = (env = process.env) =>
     env.A11Y_PROJECTS_DIR ? path.resolve(env.A11Y_PROJECTS_DIR) : path.join(TOOL_ROOT, "projects");
 
 const DEFAULTS = { viewport: { width: 1366, height: 900 }, timeout: 60000 };
-const KEYS = ["client", "project", "baseUrl", "pages", "sitemap", "standard", "viewport", "timeout", "hint", "outDir", "auth"];
+const KEYS = [
+    "client", "project", "baseUrl", "root", "pages", "sitemap", "include", "exclude", "maxPages",
+    "standard", "viewport", "timeout", "hint", "outDir", "auth",
+];
 
 // Where the config for --project / --config is. --project takes a project name
 // (a folder in the projects directory) or the path of a folder holding a config.
@@ -53,34 +56,78 @@ function absoluteUrl(value, baseUrl, what) {
 
 const positiveInt = (n) => Number.isInteger(n) && n > 0;
 
+function patterns(value, key) {
+    if (value == null) return [];
+    if (!Array.isArray(value) || !value.every((p) => typeof p === "string" && p.startsWith("/"))) {
+        throw new Error(`${key} must be a list of paths starting with "/", such as "/blog/**"`);
+    }
+    return value;
+}
+
+// The local folder to serve and scan, from --root or the config's root, or null.
+export function rootFolder(file = {}, cli = {}, { configDir = null, cwd = process.cwd() } = {}) {
+    if (cli.root) return path.resolve(cwd, cli.root);
+    if (file.root == null) return null;
+    if (typeof file.root !== "string" || !file.root.trim()) throw new Error("root must be the path of a folder");
+    if (file.baseUrl != null) throw new Error("Set either baseUrl (a site) or root (a local folder) in the config, not both");
+    return path.resolve(configDir ?? cwd, file.root);
+}
+
 // Merges a project config with the command-line options into what the scan needs.
 //   file: the parsed a11y.config.json ({} for none)
-//   cli:  { urls, sitemap, standard, out, authUser }
+//   cli:  { urls, sitemap, standard, out, authUser, maxPages, root }
 //   env:  where A11Y_AUTH_USER and A11Y_AUTH_PASSWORD are read
-//   configDir: the folder of the config file, against which outDir is resolved
-export function resolveConfig(file = {}, cli = {}, { configDir = null, cwd = process.cwd(), env = process.env } = {}) {
+//   configDir: the folder of the config file, against which outDir and root are resolved
+//   localBaseUrl: the address the local folder (root) is served at
+export function resolveConfig(
+    file = {},
+    cli = {},
+    { configDir = null, cwd = process.cwd(), env = process.env, localBaseUrl = null } = {}
+) {
     if (file === null || typeof file !== "object" || Array.isArray(file)) throw new Error("The config must be a JSON object");
     const unknown = Object.keys(file).filter((k) => !KEYS.includes(k));
     if (unknown.length) throw new Error(`Unknown config key(s): ${unknown.join(", ")}. Known keys: ${KEYS.join(", ")}`);
+    const root = rootFolder(file, cli, { configDir, cwd });
 
     let baseUrl = null;
-    if (file.baseUrl != null) {
+    if (root) {
+        if (!localBaseUrl) throw new Error("The local folder is not being served");
+        baseUrl = localBaseUrl;
+    } else if (file.baseUrl != null) {
         baseUrl = absoluteUrl(file.baseUrl, undefined, "baseUrl");
         if (!/^https?:$/.test(new URL(baseUrl).protocol)) throw new Error(`baseUrl must start with http:// or https://`);
     }
+    const toUrl = (value, what) => absoluteUrl(value, baseUrl ?? undefined, what);
 
-    if (file.pages != null && file.sitemap != null) throw new Error("Set either pages or sitemap in the config, not both");
     if (file.pages != null && !Array.isArray(file.pages)) throw new Error("pages must be a list of URLs or paths");
+    if (file.sitemap != null && typeof file.sitemap !== "string") throw new Error('sitemap must be a URL, a path, or "auto"');
+    const sitemapUrl = (value, what) => {
+        if (value !== "auto") return toUrl(value, what);
+        if (!baseUrl) throw new Error(`${what} "auto" needs baseUrl, to know where to look`);
+        return "auto";
+    };
 
-    // The command line wins: URLs given there replace the config's pages and sitemap.
-    let pages = [];
+    // The config's pages are always scanned, plus the sitemap's when there is one.
+    // URLs given on the command line replace both; --sitemap always applies.
+    let pages;
     let sitemap = null;
-    if (cli.urls?.length) pages = cli.urls.map((u) => absoluteUrl(u, baseUrl ?? undefined, "URL"));
-    else if (cli.sitemap) sitemap = absoluteUrl(cli.sitemap, baseUrl ?? undefined, "--sitemap");
-    else if (file.sitemap != null) sitemap = absoluteUrl(file.sitemap, baseUrl ?? undefined, "sitemap");
-    else if (file.pages != null) pages = file.pages.map((p) => absoluteUrl(p, baseUrl ?? undefined, "page"));
-    else if (baseUrl) pages = [baseUrl];
+    if (cli.urls?.length) {
+        pages = cli.urls.map((u) => toUrl(u, "URL"));
+        // Without a config, the site is the first URL's: that is where --sitemap auto looks.
+        baseUrl ??= new URL("/", pages[0]).href;
+        if (cli.sitemap) sitemap = sitemapUrl(cli.sitemap, "--sitemap");
+    } else {
+        pages = (file.pages ?? []).map((p) => toUrl(p, "page"));
+        if (cli.sitemap) sitemap = sitemapUrl(cli.sitemap, "--sitemap");
+        else if (file.sitemap != null) sitemap = sitemapUrl(file.sitemap, "sitemap");
+        if (!pages.length && !sitemap && baseUrl) pages = [baseUrl];
+    }
     if (!pages.length && !sitemap) throw new Error("Nothing to scan: give URLs, --sitemap, or a project config with pages or sitemap");
+
+    const include = patterns(file.include, "include");
+    const exclude = patterns(file.exclude, "exclude");
+    const maxPages = cli.maxPages ?? file.maxPages ?? null;
+    if (maxPages != null && !positiveInt(maxPages)) throw new Error("maxPages must be a whole number above 0");
 
     const viewport = { ...DEFAULTS.viewport, ...file.viewport };
     if (!positiveInt(viewport.width) || !positiveInt(viewport.height)) throw new Error("viewport needs a whole width and height, in pixels");
@@ -95,15 +142,21 @@ export function resolveConfig(file = {}, cli = {}, { configDir = null, cwd = pro
             ? path.join(configDir, "reports")
             : path.resolve(cwd, "a11y-reports");
 
-    const firstUrl = baseUrl ?? sitemap ?? pages[0];
-    // The origins the login is sent to: the site's own, as the config and command line name them.
-    const origins = new Set([baseUrl, sitemap, ...pages].filter(Boolean).map((u) => new URL(u).origin));
+    const named = [baseUrl, sitemap === "auto" ? null : sitemap, ...pages].filter(Boolean);
+    // The origins the login is sent to, and sitemap pages are kept from: the site's own,
+    // as the config and command line name them.
+    const origins = new Set(named.map((u) => new URL(u).origin));
     return {
         client: file.client ?? "",
-        project: file.project ?? new URL(firstUrl).host,
+        project: file.project ?? (root ? path.basename(root) : new URL(named[0]).host),
         baseUrl,
+        root,
+        local: Boolean(root),
         pages,
         sitemap,
+        include,
+        exclude,
+        maxPages,
         standard: getStandard(cli.standard ?? file.standard),
         viewport,
         timeout,

@@ -18,7 +18,7 @@ To have the `a11y-scan` command available in any folder, also run `npm link`. Wi
 
 ## Try it
 
-`projects/example` scans a few pages of [lamorbidamacchina.com](https://lamorbidamacchina.com):
+`projects/example` scans [lamorbidamacchina.com](https://lamorbidamacchina.com): its home page, plus the pages its sitemap lists, except the privacy page:
 
 ```bash
 a11y-scan -p example
@@ -57,8 +57,12 @@ The reports go to `projects/acme-website/reports/<date>_<hhmmss>/`: one HTML fil
 | `client` | Shown at the top of the report | none |
 | `project` | The report's title and file name | the site's host |
 | `baseUrl` | The site's address. Pages and the sitemap can then be paths | none |
-| `pages` | The pages to scan: paths or full URLs | the `baseUrl` home page |
-| `sitemap` | Scan every page in this sitemap instead of `pages`. Sitemap indexes, such as WordPress's `/wp-sitemap.xml`, are followed | none |
+| `root` | A local folder of HTML files to scan instead of a site: see [Local folders](#local-folders). Not with `baseUrl` | none |
+| `pages` | The pages to scan: paths or full URLs. Always scanned, even with a sitemap | the home page, when there is no sitemap |
+| `sitemap` | Also scan every page in this sitemap: a URL, a path, or `"auto"` to find it. See [Which pages](#which-pages) | none |
+| `include` | Scan only the sitemap pages matching one of these paths, such as `["/en/**"]` | all |
+| `exclude` | Leave out the sitemap pages matching one of these paths, such as `["/blog/*/*/**"]` | none |
+| `maxPages` | Scan at most this many pages: the config's pages first, then the sitemap's in its order | no limit |
 | `standard` | `wcag22aa` or `wcag21aa` | `wcag22aa` |
 | `viewport` | `{ "width": 1366, "height": 900 }`, in pixels | 1366 × 900 |
 | `timeout` | How long to wait for each page, in milliseconds | 60000 |
@@ -74,6 +78,48 @@ A misspelled key stops the scan with an error, so a typo cannot be silently igno
 - `a11y-scan -c path/to/file.json` uses that file.
 - `a11y-scan` with no project uses `./a11y.config.json`, if the current folder has one.
 - The environment variable `A11Y_PROJECTS_DIR` sets another projects folder, for example one outside this repository.
+
+## Which pages
+
+There is no crawler: the tool never follows links. It scans:
+
+1. the pages listed in `pages`, always;
+2. plus, when the config has a `sitemap`, every page in it.
+
+Without a sitemap, only the pages listed are scanned. With `"sitemap": "auto"`, the tool looks for the sitemap where `robots.txt` says, then at `/sitemap.xml`, `/sitemap_index.xml` and `/wp-sitemap.xml`. When it finds none, it scans the listed pages only, or the home page if there are none, and says so.
+
+Sitemap indexes (such as WordPress's `wp-sitemap.xml`) and compressed sitemaps (`.xml.gz`) are read. From the sitemap's pages, the tool leaves out, and says how many:
+
+- addresses on other sites;
+- files that are not pages: PDF, images, documents, archives, audio and video;
+- with `include`, pages that match none of its patterns; with `exclude`, pages that match one.
+
+Patterns are paths from the first `/`: `*` matches any text up to the next `/`, and `**` any text at all. `"/blog/**"` matches every page under `/blog/`; `"/blog/*/"` matches `/blog/one/` but not `/blog/2020/old/`. The query string counts too: `"/search?*"`.
+
+On a large site, `maxPages` (or `--max-pages`) keeps a scan short. Pages given on the command line, or listed in `pages`, are never filtered out.
+
+A page that turns out not to be HTML, such as a PDF listed by hand, is reported as "Not a web page".
+
+## Local folders
+
+To scan a folder of HTML files, such as a static site's build, there is no need to start a web server: the tool serves the folder itself, on `127.0.0.1` only, while the scan runs.
+
+```bash
+a11y-scan --root ./dist
+a11y-scan --root ./dist --sitemap auto
+```
+
+Or in a config, with `root` in place of `baseUrl` (the folder is relative to the config file):
+
+```json
+{
+    "project": "Acme website (build)",
+    "root": "../acme-site/dist",
+    "pages": ["/", "/contact/"]
+}
+```
+
+A folder's `index.html` is served for the folder's address, and `/about` serves `about.html` when there is no `about` folder. If the folder holds a sitemap of the live site, `"sitemap": "auto"` scans the same paths in the folder.
 
 ## Sites behind a password
 
@@ -100,8 +146,10 @@ a11y-scan https://www.example.org/ https://www.example.org/contact/
 
 The reports then go to `./a11y-reports/`. On the command line:
 
-- URLs or paths given replace the project's pages for this run: `a11y-scan -p acme-website /contact/`.
-- `--sitemap <url>` scans every page in a sitemap.
+- URLs or paths given replace the project's pages and sitemap for this run: `a11y-scan -p acme-website /contact/`. A `--sitemap` given with them still applies.
+- `--sitemap <url>` also scans every page in a sitemap; `--sitemap auto` finds it.
+- `--max-pages <n>` scans at most this many pages.
+- `--root <folder>` scans a local folder of HTML files.
 - `--standard wcag21aa` picks the standard for this run.
 - `-o <folder>` puts the reports in another folder.
 - `-u <user>` logs in with Basic Auth as this user.
@@ -129,7 +177,7 @@ Reports hold client data: `.gitignore` keeps every `reports/` folder out of git,
 npm test
 ```
 
-The code is in `src/`: `config.mjs` (the config and the command-line options), `discover.mjs` (which pages), `auth.mjs` (Basic Auth), `scan.mjs` (Chromium and axe-core), `aggregate.mjs` (counts), and `reporters/` (HTML and Excel). The command is `bin/a11y-scan.mjs`.
+The code is in `src/`: `config.mjs` (the config and the command-line options), `discover.mjs` (which pages), `serve.mjs` (local folders), `auth.mjs` (Basic Auth), `scan.mjs` (Chromium and axe-core), `aggregate.mjs` (counts), and `reporters/` (HTML and Excel). The command is `bin/a11y-scan.mjs`.
 
 ## License
 
