@@ -1,0 +1,6 @@
+{
+    "project": "La Morbida Macchina",
+    "baseUrl": "https://lamorbidamacchina.com",
+    "pages": ["/", "/projects/", "/articles/", "/contact/"],
+    "standard": "wcag22aa"
+}

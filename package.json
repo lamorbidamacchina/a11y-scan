@@ -1,0 +1,27 @@
+{
+  "name": "a11y-scan",
+  "version": "0.2.0",
+  "description": "Automated accessibility scan (WCAG 2.1/2.2 AA) with axe-core, with HTML and Excel reports",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lamorbidamacchina/a11y-scan.git"
+  },
+  "type": "module",
+  "bin": {
+    "a11y-scan": "bin/a11y-scan.mjs"
+  },
+  "scripts": {
+    "scan": "node bin/a11y-scan.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "axe-core": "^4.14.1",
+    "exceljs": "^4.4.0",
+    "puppeteer": "^26.2.0"
+  },
+  "private": true
+}

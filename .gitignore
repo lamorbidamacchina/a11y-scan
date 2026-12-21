@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+
+# Client projects stay on this machine: only the example project is published.
+projects/*
+!projects/example/
+
+# Reports hold client data: they stay on this machine.
+reports/
+a11y-reports/
+projects/*/reports/

@@ -1,0 +1,135 @@
+// The a11y-scan command.
+
+import { mkdir, writeFile, access } from "node:fs/promises";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { CONFIG_FILE, configPath, loadConfigFile, resolveConfig, projectsDir, slugify, newProjectConfig } from "./config.mjs";
+import { STANDARDS } from "./standards.mjs";
+import { targetUrls } from "./discover.mjs";
+import { authFetch, prompt, checkUsername, ENV_USER, ENV_PASSWORD } from "./auth.mjs";
+import { scanPages, axeVersion } from "./scan.mjs";
+import { renderHtml } from "./reporters/html.mjs";
+import { buildWorkbook } from "./reporters/xlsx.mjs";
+
+export const USAGE = `Automated accessibility scan with axe-core. Writes an HTML and an Excel report.
+
+Usage:
+  a11y-scan [options] [url-or-path...]
+  a11y-scan init <name> --base-url <url> [--client <name>] [--title <project name>]
+
+Which project (the first that applies):
+  -p, --project <name|folder>   a project in the projects folder, or a folder holding ${CONFIG_FILE}
+  -c, --config <file>           a config file anywhere
+  (neither)                     ./${CONFIG_FILE} if there is one, else only the URLs given
+
+Options:
+      --sitemap <url>           scan every page in this sitemap (indexes are followed)
+      --standard <id>           ${Object.keys(STANDARDS).join(" | ")} (default: the config's, else wcag22aa)
+  -o, --out <folder>            where reports go (default: the project's reports/ folder)
+  -u, --auth-user <name>        log in with HTTP Basic Auth as this user (staging sites). The
+                                password is asked for, or read from ${ENV_PASSWORD}.
+                                The user can also come from ${ENV_USER} or the config's auth.username;
+                                with "auth" in the config and no user given, both are asked for
+  -h, --help                    show this help
+
+URLs and paths given on the command line replace the config's pages; paths are
+resolved against the config's baseUrl. Projects live in ${projectsDir()}
+(set A11Y_PROJECTS_DIR to use another folder).
+`;
+
+// A path as typed from here when it is under the current folder, else in full.
+const shown = (p) => {
+    const r = path.relative(process.cwd(), p);
+    return r && !r.startsWith("..") && !path.isAbsolute(r) ? r : p;
+};
+
+const exists = (f) => access(f).then(() => true, () => false);
+
+// Local date and time, for folder and file names: "2026-12-21", "2026-12-21_143005"
+function stamps(d = new Date()) {
+    const pad = (n) => String(n).padStart(2, "0");
+    const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return { date, stamp: `${date}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}` };
+}
+
+async function init(name, values, log) {
+    if (!name) throw new Error("init needs a project name, e.g. a11y-scan init acme-website --base-url https://acme.example");
+    if (slugify(name) !== name) throw new Error(`Use lowercase letters, digits and dashes for the project name, e.g. "${slugify(name)}"`);
+    if (!values["base-url"]) throw new Error("init needs --base-url, the address of the site's home page");
+    const dir = path.join(projectsDir(), name);
+    const file = path.join(dir, CONFIG_FILE);
+    if (await exists(file)) throw new Error(`${file} already exists`);
+    const config = newProjectConfig({ client: values.client, project: values.title ?? name, baseUrl: values["base-url"] });
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, JSON.stringify(config, null, 4) + "\n");
+    log.log(`Created ${file}\nAdd the pages to scan to "pages", or replace "pages" with "sitemap". Then run:\n  a11y-scan -p ${name}`);
+    return 0;
+}
+
+export async function main(argv, log = console) {
+    const { values, positionals } = parseArgs({
+        args: argv,
+        allowPositionals: true,
+        options: {
+            project: { type: "string", short: "p" },
+            config: { type: "string", short: "c" },
+            sitemap: { type: "string" },
+            standard: { type: "string" },
+            out: { type: "string", short: "o" },
+            "auth-user": { type: "string", short: "u" },
+            help: { type: "boolean", short: "h" },
+            // init only
+            "base-url": { type: "string" },
+            client: { type: "string" },
+            title: { type: "string" },
+        },
+    });
+    if (values.help) {
+        log.log(USAGE);
+        return 0;
+    }
+    if (positionals[0] === "init") return init(positionals[1], values, log);
+    if (values.project && values.config) throw new Error("Use --project or --config, not both");
+
+    let file = configPath(values);
+    if (!file && (await exists(CONFIG_FILE))) file = path.resolve(CONFIG_FILE);
+    const fileConfig = file ? await loadConfigFile(file) : {};
+    const config = resolveConfig(
+        fileConfig,
+        { urls: positionals, sitemap: values.sitemap, standard: values.standard, out: values.out, authUser: values["auth-user"] },
+        { configDir: file ? path.dirname(file) : null }
+    );
+
+    if (config.auth) {
+        const where = [...config.origins].join(", ");
+        if (config.auth.username == null) {
+            config.auth.username = checkUsername((await prompt(`Basic Auth user for ${where}: `, { missing: "user name" })).trim());
+        }
+        if (config.auth.password == null) {
+            config.auth.password = await prompt(`Basic Auth password for ${config.auth.username}: `, { hidden: true, missing: "password" });
+        }
+    }
+
+    const urls = await targetUrls(config, authFetch(config.auth, config.origins));
+    if (!urls.length) throw new Error(`No pages found in ${config.sitemap}`);
+    log.log(
+        `${config.client ? `${config.client} · ` : ""}${config.project}` +
+            (file ? ` (${shown(file)})` : "") +
+            (config.auth ? `\nLogging in as ${config.auth.username} (Basic Auth)` : "") +
+            `\nScanning ${urls.length} page(s) against ${config.standard.label} with axe-core ${axeVersion}\n`
+    );
+
+    const pages = await scanPages(urls, config, log);
+
+    const { date, stamp } = stamps();
+    const dir = path.join(config.outDir, stamp);
+    const base = path.join(dir, `${slugify(config.project)}-accessibility-${date}`);
+    const meta = { client: config.client, project: config.project, standard: config.standard, axeVersion, date };
+    await mkdir(dir, { recursive: true });
+    await writeFile(`${base}.html`, renderHtml(pages, meta));
+    await buildWorkbook(pages, meta).xlsx.writeFile(`${base}.xlsx`);
+
+    const failed = pages.filter((p) => p.error).length;
+    log.log(`\nReport: ${shown(base)}.html (and .xlsx)` + (failed ? `\n${failed} page(s) could not be scanned` : ""));
+    return failed ? 1 : 0;
+}
