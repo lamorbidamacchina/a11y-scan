@@ -3,10 +3,15 @@
 import { mkdir, writeFile, access } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { createInterface } from "node:readline/promises";
 import { CONFIG_FILE, configPath, loadConfigFile, resolveConfig, rootFolder, projectsDir, slugify, newProjectConfig } from "./config.mjs";
 import { STANDARDS } from "./standards.mjs";
 import { targetUrls } from "./discover.mjs";
 import { serveFolder } from "./serve.mjs";
+import { initWizard } from "./init.mjs";
+import { command } from "./command.mjs";
+
+const cmd = command();
 import { authFetch, prompt, checkUsername, ENV_USER, ENV_PASSWORD } from "./auth.mjs";
 import { scanPages, axeVersion } from "./scan.mjs";
 import { renderHtml } from "./reporters/html.mjs";
@@ -15,9 +20,10 @@ import { buildWorkbook } from "./reporters/xlsx.mjs";
 export const USAGE = `Automated accessibility scan with axe-core. Writes an HTML and an Excel report.
 
 Usage:
-  a11y-scan [options] [url-or-path...]
-  a11y-scan --root <folder> [options] [path...]
-  a11y-scan init <name> --base-url <url> [--client <name>] [--title <project name>]
+  ${cmd} [options] [url-or-path...]
+  ${cmd} --root <folder> [options] [path...]
+  ${cmd} init                (asks a few questions, with examples)
+  ${cmd} init <name> --base-url <url> [--client <name>] [--title <project name>]
 
 Which project (the first that applies):
   -p, --project <name|folder>   a project in the projects folder, or a folder holding ${CONFIG_FILE}
@@ -61,18 +67,53 @@ function stamps(d = new Date()) {
     return { date, stamp: `${date}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}` };
 }
 
-async function init(name, values, log) {
-    if (!name) throw new Error("init needs a project name, e.g. a11y-scan init acme-website --base-url https://acme.example");
-    if (slugify(name) !== name) throw new Error(`Use lowercase letters, digits and dashes for the project name, e.g. "${slugify(name)}"`);
-    if (!values["base-url"]) throw new Error("init needs --base-url, the address of the site's home page");
-    const dir = path.join(projectsDir(), name);
+async function writeProject(dir, config) {
     const file = path.join(dir, CONFIG_FILE);
-    if (await exists(file)) throw new Error(`${file} already exists`);
-    const config = newProjectConfig({ client: values.client, project: values.title ?? name, baseUrl: values["base-url"] });
     await mkdir(dir, { recursive: true });
-    await writeFile(file, JSON.stringify(config, null, 4) + "\n");
-    log.log(`Created ${file}\nAdd the pages to scan to "pages", or replace "pages" with "sitemap". Then run:\n  a11y-scan -p ${name}`);
-    return 0;
+    await writeFile(file, JSON.stringify(config, null, 4) + "\n", { flag: "wx" });
+    return file;
+}
+
+// With a name and --base-url, writes the config at once, as scripts expect. Otherwise
+// asks for the rest in the terminal.
+async function init(name, values, log) {
+    const prefill = { name, baseUrl: values["base-url"], client: values.client, title: values.title };
+    if (name && prefill.baseUrl && /^https?:\/\//i.test(prefill.baseUrl)) {
+        if (slugify(name) !== name) throw new Error(`Use lowercase letters, digits and dashes for the project name, e.g. "${slugify(name)}"`);
+        const dir = path.join(projectsDir(), name);
+        if (await exists(dir)) throw new Error(`${dir} already exists`);
+        const file = await writeProject(dir, newProjectConfig({ client: prefill.client, project: prefill.title ?? name, baseUrl: prefill.baseUrl }));
+        log.log(`Created ${shown(file)}\nAdd the pages to scan to "pages", or add "sitemap": "auto". Then run:\n  ${cmd} -p ${name}`);
+        return 0;
+    }
+    if (!process.stdin.isTTY) {
+        throw new Error(`No terminal to ask the questions in: give a name and --base-url, e.g. ${cmd} init acme-website --base-url https://acme.example`);
+    }
+
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    rl.on("SIGINT", () => {
+        rl.close();
+        log.log("\nCancelled: nothing was written.");
+        process.exit(130);
+    });
+    try {
+        const ask = (text) => rl.question(text);
+        const { name: chosen, dir, config } = await initWizard({ ask, say: (t) => log.log(t), prefill, projectsRoot: projectsDir(), projectsLabel: shown(projectsDir()) });
+        log.log(`\n${shown(path.join(dir, CONFIG_FILE))}:\n${JSON.stringify(config, null, 4)}\n`);
+        const answer = (await ask("Create it? (yes/no) [yes]: ")).trim().toLowerCase();
+        if (answer && !["y", "yes"].includes(answer)) {
+            log.log("Nothing was written.");
+            return 0;
+        }
+        const file = await writeProject(dir, config);
+        log.log(
+            `Created ${shown(file)}. Scan it with:\n  ${cmd} -p ${chosen}\n` +
+                `The config holds more settings, such as include, exclude, maxPages, actions and cookies: see the README.`
+        );
+        return 0;
+    } finally {
+        rl.close();
+    }
 }
 
 export async function main(argv, log = console) {

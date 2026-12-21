@@ -8,20 +8,22 @@ Automated tools find only part of the WCAG issues. Keyboard, screen reader and z
 
 ## Install
 
-Needs Node.js 20 or later. From this folder:
+Needs [Node.js](https://nodejs.org) 20 or later. Get the code and install what it needs (this also downloads the Chromium the scans run in):
 
 ```bash
+git clone https://github.com/lamorbidamacchina/a11y-scan.git
+cd a11y-scan
 npm install
 ```
 
-To have the `a11y-scan` command available in any folder, also run `npm link`. Without it, use `npm run scan --` in place of `a11y-scan`, from this folder.
+Run every command from this folder, as `npm run scan --` followed by the options, such as `npm run scan -- init`. Projects are kept in this folder's `projects/`.
 
 ## Try it
 
 `projects/example` scans [lamorbidamacchina.com](https://lamorbidamacchina.com): its home page, plus the pages its sitemap lists, except the privacy page:
 
 ```bash
-a11y-scan -p example
+npm run scan -- -p example
 ```
 
 ## Scan a project
@@ -29,13 +31,27 @@ a11y-scan -p example
 Each project (one site of one client) has a folder in `projects/` with an `a11y.config.json`. Git ignores every project folder but `projects/example`, so client configs stay on this machine. To add one:
 
 ```bash
-a11y-scan init acme-website --base-url https://www.acme.example --client "Acme" --title "Acme website"
+npm run scan -- init
 ```
 
-Then list the pages in `projects/acme-website/a11y.config.json`, and run:
+It asks a few questions, each with an example, and Enter keeps the value in [brackets]:
+
+- the site's address, or a local folder of HTML files;
+- the client and the project's name, shown in the report;
+- the folder's name in `projects/`;
+- the pages always scanned, and whether to add the sitemap's pages;
+- the screen sizes (desktop, mobile or both), whether the site is behind a password, and the standard.
+
+Before asking about the sitemap and the password, it opens the site: it says whether it answers, whether it asks for a password, and where its sitemap is, and suggests the answers from that. It then shows the config and asks before writing it. Then:
 
 ```bash
-a11y-scan -p acme-website
+npm run scan -- -p acme-website
+```
+
+Options answer the questions ahead: `npm run scan -- init acme-website --client "Acme"` asks the rest. With a name and `--base-url`, nothing is asked, as scripts need:
+
+```bash
+npm run scan -- init acme-website --base-url https://www.acme.example --client "Acme" --title "Acme website"
 ```
 
 The reports go to `projects/acme-website/reports/<date>_<hhmmss>/`: one HTML file and one Excel file, with the same results.
@@ -79,9 +95,9 @@ A misspelled key stops the scan with an error, so a typo cannot be silently igno
 
 ### Config somewhere else
 
-- `a11y-scan -p ./path/to/folder` uses the `a11y.config.json` in that folder, such as one kept in the client's own repository.
-- `a11y-scan -c path/to/file.json` uses that file.
-- `a11y-scan` with no project uses `./a11y.config.json`, if the current folder has one.
+- `npm run scan -- -p ./path/to/folder` uses the `a11y.config.json` in that folder, such as one kept in the client's own repository.
+- `npm run scan -- -c path/to/file.json` uses that file.
+- With no project, the scan uses `./a11y.config.json`, if the current folder has one.
 - The environment variable `A11Y_PROJECTS_DIR` sets another projects folder, for example one outside this repository.
 
 ## Which pages
@@ -110,8 +126,8 @@ A page that turns out not to be HTML, such as a PDF listed by hand, is reported 
 To scan a folder of HTML files, such as a static site's build, there is no need to start a web server: the tool serves the folder itself, on `127.0.0.1` only, while the scan runs.
 
 ```bash
-a11y-scan --root ./dist
-a11y-scan --root ./dist --sitemap auto
+npm run scan -- --root ./dist
+npm run scan -- --root ./dist --sitemap auto
 ```
 
 Or in a config, with `root` in place of `baseUrl` (the folder is relative to the config file):
@@ -174,8 +190,8 @@ Cookies are set only on the site's own hosts. A session cookie copied from a bro
 Staging sites are often protected by HTTP Basic Auth (the browser's own user name and password dialog). To scan one, add `"auth": { "type": "basic" }` to its config, or give the user name on the command line:
 
 ```bash
-a11y-scan -p acme-staging
-a11y-scan -u staging https://staging.acme.example/
+npm run scan -- -p acme-staging
+npm run scan -- -u staging https://staging.acme.example/
 ```
 
 The tool asks for what is missing in the terminal: the user name, then the password, which is not shown as you type it. For a scan with no one at the terminal, such as a scheduled run, set the environment variables `A11Y_AUTH_USER` and `A11Y_AUTH_PASSWORD` instead.
@@ -189,12 +205,12 @@ The tool asks for what is missing in the terminal: the user name, then the passw
 Without a config, scan the URLs given:
 
 ```bash
-a11y-scan https://www.example.org/ https://www.example.org/contact/
+npm run scan -- https://www.example.org/ https://www.example.org/contact/
 ```
 
 The reports then go to `./a11y-reports/`. On the command line:
 
-- URLs or paths given replace the project's pages and sitemap for this run: `a11y-scan -p acme-website /contact/`. A `--sitemap` given with them still applies.
+- URLs or paths given replace the project's pages and sitemap for this run: `npm run scan -- -p acme-website /contact/`. A `--sitemap` given with them still applies.
 - `--sitemap <url>` also scans every page in a sitemap; `--sitemap auto` finds it.
 - `--max-pages <n>` scans at most this many pages.
 - `--viewports desktop,mobile` sets the screen sizes.
@@ -227,7 +243,17 @@ Reports hold client data: `.gitignore` keeps every `reports/` folder out of git,
 npm test
 ```
 
-The code is in `src/`: `config.mjs` (the config and the command-line options), `discover.mjs` (which pages), `serve.mjs` (local folders), `auth.mjs` (Basic Auth), `scan.mjs` (Chromium and axe-core), `browsing.mjs` (screen sizes, steps and cookies), `aggregate.mjs` (counts), and `reporters/` (HTML and Excel). The command is `bin/a11y-scan.mjs`.
+The code is in `src/`: `config.mjs` (the config and the command-line options), `init.mjs` (the questions of `init`), `discover.mjs` (which pages), `serve.mjs` (local folders), `auth.mjs` (Basic Auth), `scan.mjs` (Chromium and axe-core), `browsing.mjs` (screen sizes, steps and cookies), `aggregate.mjs` (counts), and `reporters/` (HTML and Excel). The command is `bin/a11y-scan.mjs`.
+
+## A shorter command
+
+To type `a11y-scan` in place of `npm run scan --`, from any folder:
+
+```bash
+npm link
+```
+
+The command points to this folder, so changes to the code apply at once. Projects are still kept in this folder's `projects/`, unless `A11Y_PROJECTS_DIR` says otherwise. To remove the command: `npm unlink -g a11y-scan`.
 
 ## License
 
