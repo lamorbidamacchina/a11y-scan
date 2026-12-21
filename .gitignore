@@ -9,3 +9,7 @@ projects/*
 reports/
 a11y-reports/
 projects/*/reports/
+
+# Local agent skills: installed on this machine, not published.
+.claude/
+skills-lock.json
