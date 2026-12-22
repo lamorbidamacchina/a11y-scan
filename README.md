@@ -1,6 +1,6 @@
 # a11y-scan
 
-An automated accessibility scan of any website, local or online, against WCAG 2.1 or 2.2 at levels A and AA. It uses [axe-core](https://github.com/dequelabs/axe-core), the free engine behind Accessible Web RAMP and most other checkers. The `wcag22aa` standard uses the same rules as RAMP's "WCAG 2.2 AA" ruleset. The report groups issues by rule, as RAMP does.
+An automated accessibility scan of any website, local or online, against WCAG 2.1 or 2.2 at levels A and AA. It uses [axe-core](https://github.com/dequelabs/axe-core), a free, open source accessibility engine. The report groups issues by rule.
 
 Everything runs on this machine, in a headless Chromium. Nothing is installed on the site, and the results are not sent anywhere.
 

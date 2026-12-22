@@ -2,8 +2,8 @@
 
 export const IMPACTS = ["critical", "serious", "moderate", "minor"];
 
-// A standard picks the axe-core rules by tag. "wcag22aa" is the same set as
-// Accessible Web RAMP's "WCAG 2.2 AA" ruleset.
+// A standard picks the axe-core rules by tag. Each one includes
+// the earlier WCAG versions.
 export const STANDARDS = {
     wcag21aa: {
         label: "WCAG 2.1 AA",
